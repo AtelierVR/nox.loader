@@ -9,19 +9,16 @@ using Logger = Nox.CCK.Utils.Logger;
 
 namespace Nox.ModLoader.Core.Libs {
 	/// <summary>
-	/// Global native library manager. Tracks which mods loaded which libraries
-	/// and physically loads/unloads them via LoadLibrary / dlopen.
-	/// <para>
-	/// Each <c>LibEntry</c> stores the set of mod IDs that requested it.
-	/// The library is only freed when the last mod calls <c>Unload</c>.</para>
+	/// Global native library manager. Tracks which mods loaded which libraries and loads them via LoadLibrary /
+	/// dlopen. A library is never freed: managed code keeps delegates and threads into it past the teardown of the
+	/// mod that loaded it (a decoder thread reading FFmpeg, a resolution still in flight), and releasing the module
+	/// under them is an access violation. The handle stays in the cache, so a later load reuses it.
 	/// </summary>
 	internal static class LibManager {
 		private struct LibEntry {
 			public IntPtr Handle;
 			/// <summary>Path resolved by <see cref="Load"/>, used to load the library lazily when needed.</summary>
 			public string Path;
-			/// <summary>True when <see cref="Handle"/> comes from our own load, so we must release it.</summary>
-			public bool Owned;
 			/// <summary>True once loading failed, so lookups do not retry the load for every export.</summary>
 			public bool Failed;
 			public HashSet<string> ModIds;
@@ -40,9 +37,6 @@ namespace Nox.ModLoader.Core.Libs {
 		[DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "LoadLibraryExW")]
 		private static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
 
-		[DllImport("kernel32", SetLastError = true)]
-		private static extern bool FreeLibrary(IntPtr hModule);
-
 		/// <summary>Searches the loaded DLL's own directory for its dependencies.</summary>
 		private const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
 #endif
@@ -50,9 +44,6 @@ namespace Nox.ModLoader.Core.Libs {
 		[DllImport("libdl.so.2", SetLastError = true)]
 		private static extern IntPtr dlopen(string filename, int flags);
 		private const int RTLD_NOW = 2;
-
-		[DllImport("libdl.so.2", SetLastError = true)]
-		private static extern int dlclose(IntPtr handle);
 
 		[DllImport("libdl.so.2", SetLastError = true)]
 		private static extern IntPtr dlsym(IntPtr handle, string symbol);
@@ -64,9 +55,6 @@ namespace Nox.ModLoader.Core.Libs {
 		[DllImport("libdl", SetLastError = true)]
 		private static extern IntPtr dlopen(string filename, int flags);
 		private const int RTLD_NOW = 2;
-
-		[DllImport("libdl", SetLastError = true)]
-		private static extern int dlclose(IntPtr handle);
 
 		[DllImport("libdl", SetLastError = true)]
 		private static extern IntPtr dlsym(IntPtr handle, string symbol);
@@ -149,7 +137,6 @@ namespace Nox.ModLoader.Core.Libs {
 				_libCache[name] = new LibEntry {
 					Handle = handle,
 					Path   = fullPath,
-					Owned  = true,
 					ModIds = new HashSet<string> { modId },
 				};
 
@@ -158,35 +145,11 @@ namespace Nox.ModLoader.Core.Libs {
 			}
 		}
 
-		/// <summary>
-		/// Remove <paramref name="modId"/> from the reference set.
-		/// Physically unloads the library when the last mod releases it.
-		/// </summary>
+		/// <summary>Removes <paramref name="modId"/> from the reference set; the module stays loaded.</summary>
 		public static void Unload(string name, string modId) {
 			lock (_lock) {
-				if (!_libCache.TryGetValue(name, out var entry))
-					return;
-
-				entry.ModIds.Remove(modId);
-
-				if (entry.ModIds.Count > 0) {
-					_libCache[name] = entry;
-					return;
-				}
-
-				// Last reference — physically unload. A handle coming from GetModuleHandle holds no
-				// reference of ours, so only a library we loaded ourselves is released here.
-				if (entry.Handle != IntPtr.Zero) {
-#if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
-					if (entry.Owned)
-						FreeLibrary(entry.Handle);
-#elif UNITY_EDITOR_LINUX || UNITY_STANDALONE_LINUX
-					dlclose(entry.Handle);
-#elif UNITY_EDITOR_OSX || UNITY_STANDALONE_OSX
-					dlclose(entry.Handle);
-#endif
-				}
-				_libCache.Remove(name);
+				if (_libCache.TryGetValue(name, out var entry))
+					entry.ModIds.Remove(modId);
 			}
 		}
 
@@ -245,7 +208,6 @@ namespace Nox.ModLoader.Core.Libs {
 					// sibling dependencies resolve even though only its full path is known.
 					if (entry.Handle == IntPtr.Zero && !string.IsNullOrEmpty(entry.Path)) {
 						entry.Handle = LoadLibraryEx(entry.Path, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH);
-						entry.Owned = entry.Handle != IntPtr.Zero;
 
 						if (entry.Handle == IntPtr.Zero) {
 							entry.Failed = true;

@@ -156,6 +156,15 @@ namespace Nox.ModLoader.Cores.Assets {
 		}
 
 		/// <summary>
+		/// Whether the probe of that path for that type is already memoized. A miss costs up to two
+		/// <see cref="AssetDatabase.LoadAssetAtPath{T}"/> calls on the main thread, so the async API yields
+		/// before each miss: a page that opens fifty assets loads them over fifty frames instead of one.
+		/// </summary>
+		private static bool IsProbed<T>(string dirpath) where T : Object
+			=> Probes.TryGetValue(dirpath, out var byType)
+				&& byType.ContainsKey(typeof(T).Name);
+
+		/// <summary>
 		/// Resolves <paramref name="dirpath"/> through the symbolic-asset indirection, reusing the
 		/// previous answer; a cached reference Unity has since destroyed is re-resolved. Symbolic
 		/// targets are never cached as assets: their resolution walks the other mods' APIs.
@@ -224,34 +233,85 @@ namespace Nox.ModLoader.Cores.Assets {
 		}
 
 		private static string ResolveRelative(string path) {
-			path = Path.GetFullPath(path);
+			if (NeedsCanonicalization(path))
+				path = Path.GetFullPath(path);
 
-			foreach (var folder in GetFolders()) {
-				if (!path.StartsWith(folder.abs, StringComparison.OrdinalIgnoreCase))
+			foreach (var (abs, rel) in GetFolders()) {
+				var matched = MatchPrefix(path, abs);
+
+				if (matched < 0)
 					continue;
-				var relativePath = path[folder.abs.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-				return Path.Combine(folder.rel, relativePath);
+
+				if (matched < path.Length && path[matched] != '/' && path[matched] != '\\')
+					continue;
+
+				var relativePath = path[matched..].TrimStart(
+					Path.DirectorySeparatorChar,
+					Path.AltDirectorySeparatorChar,
+					'/',
+					'\\'
+				);
+				return Path.Combine(rel, relativePath);
 			}
 
 			Logger.LogWarning($"Path '{path}' is not in Assets, Packages, StreamingAssets or PersistentDataPath.");
 			return path;
 		}
 
+		/// <summary>
+		/// Whether the path still has to go through <see cref="Path.GetFullPath"/>: a relative path, or one
+		/// carrying <c>.</c>/<c>..</c> segments, is not comparable to the project roots as it is.
+		/// </summary>
+		private static bool NeedsCanonicalization(string path) {
+			if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path))
+				return true;
+
+			return path.Contains("/..", StringComparison.Ordinal)
+				|| path.Contains("\\..", StringComparison.Ordinal)
+				|| path.Contains("/./", StringComparison.Ordinal)
+				|| path.Contains("\\.\\", StringComparison.Ordinal);
+		}
+
+		/// <summary>
+		/// Length of the prefix <paramref name="folder"/> when it starts <paramref name="path"/>, or -1.
+		/// Compares the separators and the case loosely: the asset API builds its paths with
+		/// <see cref="Path.Combine"/> while Unity hands out forward slashes.
+		/// </summary>
+		private static int MatchPrefix(string path, string folder) {
+			if (path == null || folder == null || path.Length < folder.Length)
+				return -1;
+
+			for (var i = 0; i < folder.Length; i++) {
+				var a = path[i];
+				var b = folder[i];
+
+				if (a == '\\') a = '/';
+				if (b == '\\') b = '/';
+
+				if (a == b)
+					continue;
+
+				if (char.ToUpperInvariant(a) != char.ToUpperInvariant(b))
+					return -1;
+			}
+
+			return folder.Length;
+		}
+
 		/// <summary>Absolute path of a project-relative one, or <c>null</c> when it is under none of the roots.</summary>
 		private static string ToAbsolute(string path) {
 			foreach (var (abs, rel) in GetFolders()) {
-				if (path.Length <= rel.Length)
+				var matched = MatchPrefix(path, rel);
+
+				if (matched < 0 || path.Length <= matched)
 					continue;
 
-				if (string.Compare(path, 0, rel, 0, rel.Length, StringComparison.OrdinalIgnoreCase) != 0)
-					continue;
-
-				var separator = path[rel.Length];
+				var separator = path[matched];
 
 				if (separator != '/' && separator != '\\')
 					continue;
 
-				return Path.Combine(abs, path[(rel.Length + 1)..]);
+				return Path.Combine(abs, path[(matched + 1)..]);
 			}
 
 			return null;
@@ -423,7 +483,11 @@ namespace Nox.ModLoader.Cores.Assets {
 
 			foreach (var n in namespaces) {
 				var dirpath = ToRelative(Path.Combine(_mod.GetData<string>("assets"), n, path.Path));
-				var probe   = ProbeAsset<T>(dirpath);
+
+				if (!IsProbed<T>(dirpath))
+					await UniTask.Yield(cancellationToken);
+
+				var probe = ProbeAsset<T>(dirpath);
 				if (probe.HasSymbolic || probe.HasAsset) return true;
 			}
 
@@ -439,7 +503,11 @@ namespace Nox.ModLoader.Cores.Assets {
 
 			foreach (var n in namespaces) {
 				var dirpath = ToRelative(Path.Combine(_mod.GetData<string>("assets"), n, path.Path));
-				var probe   = ProbeAsset<T>(dirpath);
+
+				if (!IsProbed<T>(dirpath))
+					await UniTask.Yield(cancellationToken);
+
+				var probe = ProbeAsset<T>(dirpath);
 				if (probe.HasSymbolic) return await GetAssetAsync<T>(probe.SymbolicTarget, cancellationToken);
 				if (probe.HasAsset) return (T)probe.Asset;
 			}

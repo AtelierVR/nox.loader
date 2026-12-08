@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Networking;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 using System.IO;
@@ -9,6 +10,7 @@ using Newtonsoft.Json.Linq;
 using Nox.CCK.Utils;
 using Nox.CCK;
 using System;
+using Logger = Nox.CCK.Utils.Logger;
 
 namespace Nox.ModLoader.Cores.Assets {
 
@@ -18,6 +20,9 @@ namespace Nox.ModLoader.Cores.Assets {
 
 		private readonly ModLoader.Mods.KernelMod _mod;
 		private List<AssetBundle> _bundles;
+#if UNITY_WEBGL && !UNITY_EDITOR
+		private readonly List<UnityWebRequest> _requests = new();
+#endif
 
 		/// <summary>Assets of the registered bundles, keyed by their formatted path.</summary>
 		private Dictionary<string, BundleAsset> _assetIndex;
@@ -475,10 +480,7 @@ namespace Nox.ModLoader.Cores.Assets {
 				var path = asset.GetValue("file")?.ToObject<string>();
 				if (string.IsNullOrEmpty(path)) continue;
 
-				path = Path.Combine(Application.dataPath, "Nox", path);
-				if (!File.Exists(path)) continue;
-
-				var bundle = await AssetBundle.LoadFromFileAsync(path);
+				var bundle = await LoadBundle(path);
 				if (!bundle) continue;
 
 				_bundles.Add(bundle);
@@ -488,11 +490,38 @@ namespace Nox.ModLoader.Cores.Assets {
 			return true;
 		}
 
+		private async UniTask<AssetBundle> LoadBundle(string path) {
+#if UNITY_WEBGL && !UNITY_EDITOR
+			var url = new Uri(new Uri(Application.absoluteURL), "Nox/" + path).AbsoluteUri;
+
+			var request = UnityWebRequestAssetBundle.GetAssetBundle(url);
+			await request.SendWebRequest();
+
+			if (request.result != UnityWebRequest.Result.Success) {
+				Logger.LogError($"Failed to download asset bundle {url}: {request.error}");
+				request.Dispose();
+				return null;
+			}
+
+			_requests.Add(request);
+			return DownloadHandlerAssetBundle.GetContent(request);
+#else
+			var fullPath = Path.Combine(Application.dataPath, "Nox", path);
+			if (!File.Exists(fullPath)) return null;
+
+			return await AssetBundle.LoadFromFileAsync(fullPath);
+#endif
+		}
+
 		public async UniTask<bool> UnRegisterAssets() {
 			if (_bundles == null) return true;
 			foreach (var bundle in _bundles) await bundle.UnloadAsync(true);
 			_bundles = null;
 			_assetIndex = null;
+#if UNITY_WEBGL && !UNITY_EDITOR
+			foreach (var request in _requests) request.Dispose();
+			_requests.Clear();
+#endif
 			return true;
 		}
 
