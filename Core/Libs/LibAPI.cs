@@ -28,27 +28,39 @@ namespace Nox.ModLoader.Core.Libs {
 					.ToArray();
 			}
 
+			string[] folders;
+
 			#if UNITY_EDITOR
 			// Editor: plugins live next to the mod's asmdef/folder
 			var folder = _mod.GetData<string>("folder");
-			if (!string.IsNullOrEmpty(folder))
-				return Build(folder);
-			_mod.CoreAPI.LoggerAPI.LogWarning($"Mod {_mod.Metadata.Id} does not have a folder path. Native plugins will not be loaded. This may indicate an issue with the mod's structure or packaging.");
-			return Array.Empty<string>();
+			if (string.IsNullOrEmpty(folder)) {
+				_mod.CoreAPI.LoggerAPI.LogWarning($"Mod {_mod.Metadata.Id} does not have a folder path. Native plugins will not be loaded. This may indicate an issue with the mod's structure or packaging.");
+				folders = Array.Empty<string>();
+			} else {
+				folders = Build(folder);
+			}
 			#else
 			if (_mod is KernelMod) {
 				// Kernel mods ship their native plugins into the game's Plugins/<platform>/<arch>/ folder
-				return Build(UnityEngine.Application.dataPath);
+				folders = Build(UnityEngine.Application.dataPath);
 			} else {
 				// External (folder) mods keep plugins next to their bundle
 				var folder = _mod.GetData<string>("folder");
 				if (string.IsNullOrEmpty(folder)) {
 					_mod.CoreAPI.LoggerAPI.LogWarning($"Mod {_mod.Metadata.Id} does not have a folder path. Native plugins will not be loaded. This may indicate an issue with the mod's structure or packaging.");
-					return Array.Empty<string>();
+					folders = Array.Empty<string>();
+				} else {
+					folders = Build(folder);
 				}
-				return Build(folder);
 			}
 			#endif
+
+			// The libraries the project ships (the CCK and its kind) are not a mod: the mod that needs one of their
+			// native libraries reaches it here instead of carrying a copy of the binary.
+			return folders
+				.Concat(LibraryPlugins.Folders)
+				.Distinct()
+				.ToArray();
 		}
 
 		public string[] GetLibraries()
