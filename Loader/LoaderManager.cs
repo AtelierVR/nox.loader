@@ -1,6 +1,7 @@
 using System;
 using Cysharp.Threading.Tasks;
 using Nox.CCK.Utils;
+using Nox.ModLoader.Discovers;
 
 namespace Nox.ModLoader.Loader {
 	public static class LoaderManager {
@@ -253,6 +254,9 @@ namespace Nox.ModLoader.Loader {
 
 		public static async UniTask Discover() {
 			Logger.ShowProgress(nameof(LoaderManager), "Discovering Mods...", -1.0f, background: true);
+
+			// A browser cannot read the game data synchronously: fetch it before the discovery.
+			await KernelDiscover.PreloadAsync();
 
 			var loaded = await ModManager.LoadMods();
 

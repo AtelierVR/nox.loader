@@ -30,6 +30,9 @@ namespace Nox.ModLoader.Typing {
 		private string[] _permissions;
 		private Reference[] _references;
 		private LoadConstraint[] _constraints;
+		private Compatibility _platforms;
+		private Compatibility _architectures;
+		private ModOutput[] _output;
 
 		// Internal code
 
@@ -40,7 +43,9 @@ namespace Nox.ModLoader.Typing {
 		/// <summary>
 		/// Keys to ignore when loading metadata from json for custom data.
 		/// </summary>
-		private static readonly string[] IgnoreKeys = new string[] { "type", "id", "name", "description", "version", "license", "permissions", "customs", "platforms", "engines", "icon", "references", "relations", "authors", "contributors", "contact", "required", "side", "provides", "entrypoints", "constraints" };
+		private static readonly string[] IgnoreKeys = new string[] {
+			"type", "id", "name", "description", "version", "license", "permissions", "customs", "platforms", "architectures", "output", "engines", "icon", "references", "relations", "authors", "contributors", "contact", "required", "side", "provides", "entrypoints", "constraints"
+		};
 
 		/// <summary>
 		/// Load the metadata from a json object.
@@ -92,6 +97,9 @@ namespace Nox.ModLoader.Typing {
 					_constraints = json.TryGetValue("constraints", out var constraints) && constraints is JArray constraintsArray
 						? constraintsArray.Select(LoadConstraint.LoadFromJson).Where(c => c != null).ToArray()
 						: Array.Empty<LoadConstraint>(),
+					_platforms = Compatibility.LoadFromJson(json.TryGetValue("platforms", out var platforms) ? platforms : null),
+					_architectures = Compatibility.LoadFromJson(json.TryGetValue("architectures", out var architectures) ? architectures : null),
+					_output = ModOutput.LoadFromJson(json.TryGetValue("output", out var output) ? output : null),
 					_customs = new JObject(),
 				};
 
@@ -318,6 +326,57 @@ namespace Nox.ModLoader.Typing {
 			=> _constraints ?? Array.Empty<LoadConstraint>();
 
 
+		// Target compatibility
+
+
+		/// <summary>
+		/// Platforms this mod can run on (<c>platforms</c> of <c>nox.mod.json</c>). Empty means every
+		/// platform, and exclusions win over inclusions.
+		/// </summary>
+		public Compatibility Platforms
+			=> _platforms ?? Compatibility.Empty;
+
+		/// <summary>
+		/// Architectures this mod ships binaries for (<c>architectures</c> of <c>nox.mod.json</c>).
+		/// Empty means every architecture.
+		/// </summary>
+		public Compatibility Architectures
+			=> _architectures ?? Compatibility.Empty;
+
+		/// <summary>
+		/// Files and folders the builders copy into the output folder (<c>output</c> of
+		/// <c>nox.mod.json</c>). Empty means the mod ships nothing next to the player.
+		/// </summary>
+		public ModOutput[] Output
+			=> _output ?? Array.Empty<ModOutput>();
+
+		/// <summary>
+		/// Whether the mod supports a platform, evaluated against the architecture that platform builds
+		/// for (not the one of this machine: an Android or WebGL build is made from a x64 editor).
+		/// </summary>
+		public bool IsCompatible(Platform platform)
+			=> IsCompatible(platform, platform.DefaultArchitecture());
+
+		public bool IsCompatible(Platform platform, Architecture architecture)
+			=> Platforms.Allows(platform) && Architectures.Allows(architecture);
+
+		/// <summary>
+		/// Why the mod cannot run on the target, or <c>null</c> when it can. Used by the builders to log
+		/// what they skip.
+		/// </summary>
+		public string IncompatibilityReason(Platform platform)
+			=> IncompatibilityReason(platform, platform.DefaultArchitecture());
+
+		public string IncompatibilityReason(Platform platform, Architecture architecture) {
+			var reason = Platforms.Reason(platform.GetPlatformName());
+			if (reason != null)
+				return $"platform {reason}";
+
+			reason = Architectures.Reason(architecture.GetArchitectureName());
+			return reason != null ? $"architecture {reason}" : null;
+		}
+
+
 		// Functionality
 
 
@@ -450,6 +509,13 @@ namespace Nox.ModLoader.Typing {
 			);
 			json["references"] = new JArray(GetInternalReferences().Select(r => r.ToJson()));
 			json["permissions"] = new JArray(Permissions.Select(p => p));
+
+			if (Platforms.ToJson() is { } platforms)
+				json["platforms"] = platforms;
+			if (Architectures.ToJson() is { } architectures)
+				json["architectures"] = architectures;
+			if (Output.Length > 0)
+				json["output"] = new JArray(Output.Select(o => o.ToJson()));
 
 			foreach (var custom in _customs)
 				json[custom.Key] = custom.Value;

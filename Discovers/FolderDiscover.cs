@@ -37,7 +37,19 @@ namespace Nox.ModLoader.Discovers {
 						folders.AddRange(config.Get<string[]>("mod_folders"));
 				}
 
-				return folders.Where(Directory.Exists).ToArray();
+				return folders.Where(Exists).ToArray();
+			}
+		}
+
+		/// <summary>
+		/// WebGL exposes no file system: probing a folder throws there, so a failed probe means "absent"
+		/// instead of failing the whole discovery.
+		/// </summary>
+		private static bool Exists(string path) {
+			try {
+				return Directory.Exists(path);
+			} catch (Exception) {
+				return false;
 			}
 		}
 

@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Cysharp.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using Nox.CCK.Utils;
 using Nox.ModLoader.Mods;
 using Nox.ModLoader.Typing;
 using UnityEngine;
+using UnityEngine.Networking;
 using Logger = Nox.CCK.Utils.Logger;
 
 namespace Nox.ModLoader.Discovers {
@@ -18,6 +20,72 @@ namespace Nox.ModLoader.Discovers {
 
 		public KernelDiscover() {
 			_instance = this;
+		}
+
+		/// <summary>
+		/// Content of <c>game_data.json</c>, fetched ahead of the discovery when the platform cannot read it
+		/// synchronously (a browser reaches it over HTTP).
+		/// </summary>
+		private static string _gameData;
+
+		/// <summary>
+		/// Loads <c>Nox/game_data.json</c> before <see cref="FindAllPackages"/> runs. A no-op outside a
+		/// browser, where the discovery reads the file itself.
+		/// </summary>
+		public static UniTask<bool> PreloadAsync() {
+#if UNITY_WEBGL && !UNITY_EDITOR
+			return PreloadWebAsync();
+#else
+			return UniTask.FromResult(true);
+#endif
+		}
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+		private static async UniTask<bool> PreloadWebAsync() {
+			if (_gameData != null)
+				return true;
+
+			var url = GameDataUrl();
+
+			using var request = UnityWebRequest.Get(url);
+			try {
+				await request.SendWebRequest();
+			} catch (Exception e) {
+				Logger.LogError(new Exception($"Failed to fetch {url}", e));
+				return false;
+			}
+
+			if (request.result != UnityWebRequest.Result.Success) {
+				Logger.LogError($"Failed to fetch {url}: {request.error}");
+				return false;
+			}
+
+			_gameData = request.downloadHandler.text;
+			return true;
+		}
+
+		/// <summary>
+		/// URL of the game data: the build writes it next to <c>index.html</c>, and in a browser
+		/// <see cref="Application.dataPath"/> is itself a URL (so <see cref="Path.Combine"/> would ruin the
+		/// scheme). Resolving it against the page also handles a build served from a sub-folder.
+		/// </summary>
+		private static string GameDataUrl()
+			=> Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out var page)
+				? new Uri(page, "Nox/game_data.json").AbsoluteUri
+				: $"{Application.dataPath.TrimEnd('/')}/Nox/game_data.json";
+#endif
+
+		/// <summary>
+		/// The raw game data: preloaded in a browser, read from disk everywhere else.
+		/// </summary>
+		private static string ReadGameData() {
+			if (_gameData != null)
+				return _gameData;
+#if UNITY_WEBGL && !UNITY_EDITOR
+			return null;
+#else
+			return File.ReadAllText(Path.Combine(Application.dataPath, "Nox", "game_data.json"));
+#endif
 		}
 
 		public ModMetadata[] FindAllPackages() {
@@ -57,8 +125,14 @@ namespace Nox.ModLoader.Discovers {
 
             try
             {
-                var dataObject =
- JObject.Parse(File.ReadAllText(Path.Combine(Application.dataPath, "Nox", "game_data.json")));
+                var json = ReadGameData();
+                if (json == null)
+                {
+                    Logger.LogError("game_data.json was not preloaded: skipping kernel mods...");
+                    return packages.ToArray();
+                }
+
+                var dataObject = JObject.Parse(json);
 
                 List<ModMetadata> mods = new();
                 foreach (var mod in dataObject.GetValue("mods").ToList())
@@ -93,6 +167,7 @@ namespace Nox.ModLoader.Discovers {
 		/// </summary>
 		private IEnumerable<string> EnumerateModManifests() {
 			var modFiles = new List<string>();
+#if !(UNITY_WEBGL && !UNITY_EDITOR)
 			modFiles.AddRange(Directory.GetFiles(Application.dataPath, "nox.mod.json", SearchOption.AllDirectories));
 			#if UNITY_EDITOR
 			// Packages/ — local file: packages
@@ -108,6 +183,7 @@ namespace Nox.ModLoader.Discovers {
 					Logger.LogWarning($"Skipping inaccessible PackageCache directory: {e.Message}");
 				}
 			#endif
+#endif
 			return modFiles;
 		}
 

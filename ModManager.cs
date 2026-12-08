@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using Cysharp.Threading.Tasks;
 using Nox.CCK.Mods.Metadata;
+using Nox.CCK.Utils;
 using Nox.ModLoader.Discovers;
 using Nox.ModLoader.Mods;
 using Nox.ModLoader.Permissions;
+using Nox.ModLoader.Typing;
 using Logger = Nox.CCK.Utils.Logger;
 
 namespace Nox.ModLoader {
@@ -70,6 +72,9 @@ namespace Nox.ModLoader {
 			var mods = new List<Mod>();
 
 			foreach (var package in discover.FindAllPackages()) {
+				if (!IsCompatible(package))
+					continue;
+
 				mods.Add(package.InternalDDiscover.CreateMod(package));
 				Logger.LogDebug($"{package.Id}@{package.Version} found by discover {discover.GetType().Name}", tag: nameof(ModManager));
 			}
@@ -77,13 +82,27 @@ namespace Nox.ModLoader {
 			return await PrepareMods(mods.ToArray());
 		}
 
+		/// <summary>
+		/// Whether a mod declares support for the platform this process runs on. A mod targeting another
+		/// platform ships binaries the runtime could not load, so it is skipped instead of failing later.
+		/// </summary>
+		private static bool IsCompatible(ModMetadata metadata) {
+			if (metadata.IsCompatible(PlatformExtensions.CurrentPlatform))
+				return true;
+
+			Logger.Log(
+				$"Skipping {metadata.Id}@{metadata.Version}: {metadata.IncompatibilityReason(PlatformExtensions.CurrentPlatform)}",
+				tag: nameof(ModManager));
+			return false;
+		}
+
 		public static async UniTask<ResultLoadInfos> LoadMods(string[] ids, IDiscover discover)
 			=> await PrepareMods(
 				(from id in ids
-					select discover.FindPackage(id)
+				 select discover.FindPackage(id)
 					into package
-					where package != null
-					select package.InternalDDiscover.CreateMod(package))
+				 where package != null && IsCompatible(package)
+				 select package.InternalDDiscover.CreateMod(package))
 				.ToArray()
 			);
 
@@ -98,7 +117,7 @@ namespace Nox.ModLoader {
 				};
 
 			List<ResultLoad> results = new();
-			List<Mod>        allMods = new();
+			List<Mod> allMods = new();
 			allMods.AddRange(Mods);
 			allMods.AddRange(mods);
 
@@ -108,10 +127,10 @@ namespace Nox.ModLoader {
 				if (!isDepend)
 					results.Add(
 						new ResultLoad {
-							Type     = ResultLoad.ResultType.MissingDependency,
-							Message  = $"Missing dependency {dependency.GetId()}@{dependency.GetVersion()} for {metadata.Id}@{metadata.Version}",
+							Type = ResultLoad.ResultType.MissingDependency,
+							Message = $"Missing dependency {dependency.GetId()}@{dependency.GetVersion()} for {metadata.Id}@{metadata.Version}",
 							CausedBy = metadata.Id,
-							ForMod   = dependency.GetId()
+							ForMod = dependency.GetId()
 						}
 					);
 			}
@@ -142,7 +161,7 @@ namespace Nox.ModLoader {
 						Message =
 							$"Mod {metadata.Id}@{metadata.Version} breaks {dependency.GetId()}@{dependency.GetVersion()}",
 						CausedBy = metadata.Id,
-						ForMod   = dependency.GetId()
+						ForMod = dependency.GetId()
 					})
 				.ToArray();
 		}
@@ -170,7 +189,7 @@ namespace Nox.ModLoader {
 						Message =
 							$"Mod {metadata.Id}@{metadata.Version} conflicts with {dependency.GetId()}@{dependency.GetVersion()}",
 						CausedBy = metadata.Id,
-						ForMod   = dependency.GetId()
+						ForMod = dependency.GetId()
 					})
 				.ToArray();
 		}
@@ -179,15 +198,15 @@ namespace Nox.ModLoader {
 			var metadata = mod.Metadata;
 			if (metadata == null)
 				return new ResultLoad {
-					Type   = ResultLoad.ResultType.NoMetadata,
+					Type = ResultLoad.ResultType.NoMetadata,
 					ForMod = "<unknown>"
 				};
 
 			if (Mods.Any(currentMod => currentMod.Metadata.Match(metadata)))
 				return new ResultLoad {
-					Type    = ResultLoad.ResultType.AlreadyLoaded,
+					Type = ResultLoad.ResultType.AlreadyLoaded,
 					Message = $"Mod {metadata.Id}@{metadata.Version} is already loaded",
-					ForMod  = metadata.Id
+					ForMod = metadata.Id
 				};
 
 			return null;
@@ -203,7 +222,7 @@ namespace Nox.ModLoader {
 		private static TopologicalSortResult TopologicalSort(List<Mod> mods) {
 			// Build adjacency list and in-degree map
 			var adjacencyList = new Dictionary<string, List<Mod>>();
-			var inDegree      = new Dictionary<string, int>();
+			var inDegree = new Dictionary<string, int>();
 
 			// Initialize
 			foreach (var mod in mods) {
@@ -212,7 +231,7 @@ namespace Nox.ModLoader {
 					continue;
 
 				adjacencyList[modId] = new List<Mod>();
-				inDegree[modId]      = 0;
+				inDegree[modId] = 0;
 			}
 
 			// Build the graph: only use constraints (not dependencies) for ordering
@@ -246,7 +265,7 @@ namespace Nox.ModLoader {
 							// Add edge: target mod -> this mod
 							if (!string.IsNullOrEmpty(constraint.TargetModId)) {
 								var afterTarget = mods.FirstOrDefault(m => m.Metadata?.Match(constraint.TargetModId) == true);
-								var targetId    = afterTarget?.Metadata?.Id;
+								var targetId = afterTarget?.Metadata?.Id;
 								if (targetId != null) {
 									adjacencyList[targetId].Add(mod);
 									inDegree[modId]++;
@@ -254,7 +273,7 @@ namespace Nox.ModLoader {
 							}
 							break;
 
-						// First and Last are handled after the topological sort
+							// First and Last are handled after the topological sort
 					}
 				}
 			}
@@ -331,7 +350,7 @@ namespace Nox.ModLoader {
 			sortedMods = ApplyFirstLastConstraints(sortedMods);
 
 			return new TopologicalSortResult {
-				Success    = true,
+				Success = true,
 				SortedMods = sortedMods
 			};
 		}
@@ -343,10 +362,10 @@ namespace Nox.ModLoader {
 		/// <param name="adjacencyList">Adjacency list representing mod dependencies</param>
 		/// <returns>List of formatted circular dependency chains</returns>
 		private static List<string> DetectCircularDependencyChains(List<Mod> problematicMods, Dictionary<string, List<Mod>> adjacencyList) {
-			var cycles         = new List<string>();
-			var visited        = new HashSet<string>();
+			var cycles = new List<string>();
+			var visited = new HashSet<string>();
 			var recursionStack = new HashSet<string>();
-			var currentPath    = new List<string>();
+			var currentPath = new List<string>();
 
 			foreach (var mod in problematicMods) {
 				var modId = mod.Metadata?.Id;
@@ -365,12 +384,12 @@ namespace Nox.ModLoader {
 		/// Depth-first search to find circular dependency cycles.
 		/// </summary>
 		private static bool FindCycleDFS(
-			string                        currentId,
+			string currentId,
 			Dictionary<string, List<Mod>> adjacencyList,
-			HashSet<string>               visited,
-			HashSet<string>               recursionStack,
-			List<string>                  currentPath,
-			List<string>                  cycles
+			HashSet<string> visited,
+			HashSet<string> recursionStack,
+			List<string> currentPath,
+			List<string> cycles
 		) {
 
 			visited.Add(currentId);
@@ -421,7 +440,7 @@ namespace Nox.ModLoader {
 				return false;
 
 			// Check if parts2 is a rotation of parts1
-			var doubled   = string.Join(" -> ", parts1) + " -> " + string.Join(" -> ", parts1);
+			var doubled = string.Join(" -> ", parts1) + " -> " + string.Join(" -> ", parts1);
 			var searchStr = string.Join(" -> ", parts2);
 
 			return doubled.Contains(searchStr);
@@ -431,14 +450,14 @@ namespace Nox.ModLoader {
 		/// Applies First and Last load order constraints to the sorted mod list.
 		/// </summary>
 		private static List<Mod> ApplyFirstLastConstraints(List<Mod> sortedMods) {
-			var firstMods  = new List<Mod>();
-			var lastMods   = new List<Mod>();
+			var firstMods = new List<Mod>();
+			var lastMods = new List<Mod>();
 			var normalMods = new List<Mod>();
 
 			foreach (var mod in sortedMods) {
 				var constraints = (mod.Metadata as Typing.ModMetadata)?.GetConstraints() ?? Array.Empty<Typing.LoadConstraint>();
-				var hasFirst    = constraints.Any(c => c.Type == Typing.LoadConstraintType.First);
-				var hasLast     = constraints.Any(c => c.Type == Typing.LoadConstraintType.Last);
+				var hasFirst = constraints.Any(c => c.Type == Typing.LoadConstraintType.First);
+				var hasLast = constraints.Any(c => c.Type == Typing.LoadConstraintType.Last);
 
 				if (hasFirst && hasLast) {
 					Logger.LogWarning($"Mod {mod.Metadata?.Id} has both 'first' and 'last' constraints, ignoring both");
@@ -468,10 +487,10 @@ namespace Nox.ModLoader {
 			List<Mod> verifiedMods = new();
 
 			foreach (var mod in mods) {
-				var alreadyLoaded       = CheckModIsAlreadyLoaded(mod);
+				var alreadyLoaded = CheckModIsAlreadyLoaded(mod);
 				var missingDependencies = CheckModHaveMissingDependencies(mod, mods);
-				var breaks              = CheckModBreakOtherMod(mod, mods);
-				var conflicts           = CheckModConflictOtherMod(mod, mods);
+				var breaks = CheckModBreakOtherMod(mod, mods);
+				var conflicts = CheckModConflictOtherMod(mod, mods);
 
 				List<ResultLoad> allResults = new();
 				if (alreadyLoaded != null)
@@ -493,7 +512,7 @@ namespace Nox.ModLoader {
 			var errorResults = results.FindAll(x => x.IsError);
 			if (errorResults.Count > 0)
 				return new ResultLoadInfos {
-					Mods    = Array.Empty<Mod>(),
+					Mods = Array.Empty<Mod>(),
 					Results = results.ToArray()
 				};
 
@@ -514,9 +533,9 @@ namespace Nox.ModLoader {
 				if (!await mod.Load())
 					results.Add(
 						new ResultLoad {
-							Type    = ResultLoad.ResultType.LoadError,
+							Type = ResultLoad.ResultType.LoadError,
 							Message = $"Failed to load mod {mod.Metadata.Id}({mod.Metadata.Version})",
-							ForMod  = mod.Metadata.Id
+							ForMod = mod.Metadata.Id
 						}
 					);
 				else
@@ -526,7 +545,7 @@ namespace Nox.ModLoader {
 			errorResults = results.FindAll(x => x.IsError);
 			if (errorResults.Count > 0)
 				return new ResultLoadInfos {
-					Mods    = Array.Empty<Mod>(),
+					Mods = Array.Empty<Mod>(),
 					Results = results.ToArray()
 				};
 
@@ -539,16 +558,16 @@ namespace Nox.ModLoader {
 			results.AddRange(
 				loadedMods.Select(
 					mod => new ResultLoad {
-						Type    = ResultLoad.ResultType.Success,
+						Type = ResultLoad.ResultType.Success,
 						Message = $"Mod {mod.Metadata.Id}({mod.Metadata.Version}) loaded successfully",
-						ForMod  = mod.Metadata.Id
+						ForMod = mod.Metadata.Id
 					}
 				)
 			);
 
 
 			return new ResultLoadInfos {
-				Mods    = loadedMods.ToArray(),
+				Mods = loadedMods.ToArray(),
 				Results = results.ToArray()
 			};
 		}
@@ -584,7 +603,7 @@ namespace Nox.ModLoader {
 		/// <returns>Result of the unload operation</returns>
 		public static async UniTask<ResultUnloadInfos> UnloadMod(Mod mod) {
 			var results = new List<ResultUnload>();
-			var modId   = mod.Metadata?.Id ?? "<unknown>";
+			var modId = mod.Metadata?.Id ?? "<unknown>";
 
 			// Check for dependents - mods that depend on this mod
 			var dependents = GetModsDependingOn(mod);
@@ -596,9 +615,9 @@ namespace Nox.ModLoader {
 
 					if (!depResult.Success) {
 						results.Add(new ResultUnload {
-							Type    = ResultUnload.ResultType.DependentUnloadFailed,
+							Type = ResultUnload.ResultType.DependentUnloadFailed,
 							Message = $"Failed to unload dependent mod '{dependent.Metadata.Id}'",
-							ForMod  = modId
+							ForMod = modId
 						});
 						return new ResultUnloadInfos { Success = false, Results = results.ToArray() };
 					}
@@ -610,9 +629,9 @@ namespace Nox.ModLoader {
 
 				if (!await mod.Unload()) {
 					results.Add(new ResultUnload {
-						Type    = ResultUnload.ResultType.UnloadError,
+						Type = ResultUnload.ResultType.UnloadError,
 						Message = $"Failed to unload mod '{modId}'",
-						ForMod  = modId
+						ForMod = modId
 					});
 					return new ResultUnloadInfos { Success = false, Results = results.ToArray() };
 				}
@@ -621,9 +640,9 @@ namespace Nox.ModLoader {
 				OnModUnloaded?.Invoke(mod);
 
 				results.Add(new ResultUnload {
-					Type    = ResultUnload.ResultType.Success,
+					Type = ResultUnload.ResultType.Success,
 					Message = $"Successfully unloaded mod '{modId}'",
-					ForMod  = modId
+					ForMod = modId
 				});
 
 				return new ResultUnloadInfos { Success = true, Results = results.ToArray() };
@@ -632,9 +651,9 @@ namespace Nox.ModLoader {
 				Logger.LogError(ex);
 
 				results.Add(new ResultUnload {
-					Type    = ResultUnload.ResultType.UnloadError,
+					Type = ResultUnload.ResultType.UnloadError,
 					Message = $"Exception unloading mod '{modId}': {ex.Message}",
-					ForMod  = modId
+					ForMod = modId
 				});
 				return new ResultUnloadInfos { Success = false, Results = results.ToArray() };
 			}
@@ -755,7 +774,7 @@ namespace Nox.ModLoader {
 		/// <param name="mods">List of mods to sort</param>
 		/// <param name="reverse">If true, dependents come first (for unloading)</param>
 		private static List<Mod> SortByDependencies(List<Mod> mods, bool reverse = false) {
-			var sorted  = new List<Mod>();
+			var sorted = new List<Mod>();
 			var visited = new HashSet<string>();
 
 			foreach (var mod in mods)
