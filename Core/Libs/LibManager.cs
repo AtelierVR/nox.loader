@@ -39,6 +39,12 @@ namespace Nox.ModLoader.Core.Libs {
 
 		/// <summary>Searches the loaded DLL's own directory for its dependencies.</summary>
 		private const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
+
+		/// <summary>Puts the loaded DLL's own directory first in the search list, standard paths kept.</summary>
+		private const uint LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR = 0x00000100;
+
+		/// <summary>Adds the application, System32 and user directories to the search list.</summary>
+		private const uint LOAD_LIBRARY_SEARCH_DEFAULT_DIRS = 0x00001000;
 #endif
 #if UNITY_EDITOR_LINUX || UNITY_STANDALONE_LINUX
 		[DllImport("libdl.so.2", SetLastError = true)]
@@ -199,19 +205,30 @@ namespace Nox.ModLoader.Core.Libs {
 #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
 				// Cache the resolved module handle (GetModuleHandle is cheap but repeated calls
 				// across every symbol resolution are wasteful).
-				if (entry.Handle == IntPtr.Zero && !entry.Failed) {
+				if (entry.Handle == IntPtr.Zero) {
 					var moduleName = name + GetExtension();
 					entry.Handle = GetModuleHandle(moduleName);
 
 					// Not in the process: load it ourselves from the path resolved by Load().
 					// LOAD_WITH_ALTERED_SEARCH_PATH makes the library's own directory the search root, so
-					// sibling dependencies resolve even though only its full path is known.
+					// sibling dependencies resolve even though only its full path is known. Windows also
+					// fails that mode with ERROR_MOD_NOT_FOUND when a dependency is only reachable through
+					// the standard paths (a plugin folder Unity imported, a PATH entry), so fall back to
+					// the flag set that keeps them, and retry on the next call: dependencies of another
+					// plugin are often only loaded after the first attempt.
 					if (entry.Handle == IntPtr.Zero && !string.IsNullOrEmpty(entry.Path)) {
 						entry.Handle = LoadLibraryEx(entry.Path, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH);
+						var win32Err = Marshal.GetLastWin32Error();
 
-						if (entry.Handle == IntPtr.Zero) {
+						if (entry.Handle == IntPtr.Zero)
+							entry.Handle = LoadLibraryEx(
+								entry.Path,
+								IntPtr.Zero,
+								LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+							);
+
+						if (entry.Handle == IntPtr.Zero && !entry.Failed) {
 							entry.Failed = true;
-							var win32Err = Marshal.GetLastWin32Error();
 							Logger.LogError(
 								$"Failed to load native library '{entry.Path}' (error 0x{win32Err:X8}). " +
 								"The library may be missing dependencies (e.g. Visual C++ Redistributable).",
