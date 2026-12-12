@@ -319,9 +319,6 @@ namespace Nox.ModLoader.Mods {
 
 				_isLoaded = false;
 
-				GC.Collect();
-				GC.WaitForPendingFinalizers();
-				GC.Collect();
 
 				Logger.LogDebug($"Successfully unloaded folder mod {Metadata.Id}");
 				return true;

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.Loader;
 using Nox.CCK.Utils;
 
 namespace Nox.ModLoader.Assemblies {
@@ -96,6 +97,11 @@ namespace Nox.ModLoader.Assemblies {
 		private byte[] _assemblyBytes;
 		private byte[] _pdbBytes;
 
+		private readonly AssemblyLoadContext _context;
+
+		public MonoAssemblyLoader(AssemblyLoadContext context = null)
+			=> _context = context;
+
 		public bool IsLoaded
 			=> _assembly != null && !_disposed;
 
@@ -118,9 +124,13 @@ namespace Nox.ModLoader.Assemblies {
 					_pdbBytes = File.ReadAllBytes(pdbPath);
 
 				// Load from bytes
-				_assembly = _pdbBytes != null
-					? Assembly.Load(_assemblyBytes, _pdbBytes)
-					: Assembly.Load(_assemblyBytes);
+				var context = _context ?? AssemblyLoadContext.Default;
+
+				using (var assemblyStream = new MemoryStream(_assemblyBytes))
+					if (_pdbBytes != null) {
+						using var symbolStream = new MemoryStream(_pdbBytes);
+						_assembly = context.LoadFromStream(assemblyStream, symbolStream);
+					} else _assembly = context.LoadFromStream(assemblyStream);
 
 				// Cache types
 				try {
@@ -197,11 +207,6 @@ namespace Nox.ModLoader.Assemblies {
 			_assembly      = null;
 			_assemblyBytes = null;
 			_pdbBytes      = null;
-
-			// Force garbage collection to help clean up
-			GC.Collect();
-			GC.WaitForPendingFinalizers();
-			GC.Collect();
 
 			Logger.LogDebug($"Unloaded Mono assembly '{_assemblyPath}' (references cleared)");
 		}

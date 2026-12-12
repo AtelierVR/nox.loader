@@ -185,10 +185,6 @@ namespace Nox.ModLoader.Assemblies {
 				_pdbBytes       = null;
 				_isLoaded       = false;
 
-				GC.Collect();
-				GC.WaitForPendingFinalizers();
-				GC.Collect();
-
 				Logger.LogDebug($"Unloaded ILRuntime assembly '{_assemblyPath}'");
 			} catch (Exception ex) {
 				Logger.LogError($"Error unloading ILRuntime assembly: {ex.Message}");

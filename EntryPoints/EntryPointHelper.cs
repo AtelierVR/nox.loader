@@ -77,7 +77,17 @@ namespace Nox.ModLoader.EntryPoints {
 
 				if (foundType == null) continue;
 
-				if (foundType.GetInterface(t.FullName) == null) {
+				if (!t.IsAssignableFrom(foundType)) {
+					var assemblyName = foundType.Assembly.GetName().Name;
+
+					foundType = AppDomain.CurrentDomain.GetAssemblies()
+						.Where(assembly => assembly.GetName().Name == assemblyName)
+						.Select(assembly => assembly.GetType(fullName))
+						.FirstOrDefault(type => type != null && t.IsAssignableFrom(type))
+						?? foundType;
+				}
+
+				if (!t.IsAssignableFrom(foundType)) {
 					Logger.LogWarning($"Type {fullName} does not implement {t.FullName} in mod {entry.Mod.Metadata.Id}");
 					continue;
 				}

@@ -89,20 +89,23 @@ namespace Nox.ModLoader.Loader {
 
 		public static void OnUpdate() {
 			var mods = ModManager.GetMods();
-			foreach (var mod in mods)
-				mod.Update();
+
+			for (var i = 0; i < mods.Count; i++)
+				mods[i].Update();
 		}
 
 		public static void OnFixedUpdate() {
 			var mods = ModManager.GetMods();
-			foreach (var mod in mods)
-				mod.FixedUpdate();
+
+			for (var i = 0; i < mods.Count; i++)
+				mods[i].FixedUpdate();
 		}
 
 		public static void OnLateUpdate() {
 			var mods = ModManager.GetMods();
-			foreach (var mod in mods)
-				mod.LateUpdate();
+
+			for (var i = 0; i < mods.Count; i++)
+				mods[i].LateUpdate();
 		}
 
 		public static async UniTask Initialize() {
@@ -113,34 +116,41 @@ namespace Nox.ModLoader.Loader {
 			}
 
 			Logger.ShowProgress(nameof(LoaderManager), "Initializing Mods...", 0f, background: true);
+			Taskbar.SetProgress(0f, TaskbarProgressState.Normal);
 			for (var i = 0; i < mods.Count; i++) {
 				var mod = mods[i];
+				var progress = (float)(i + 1) / mods.Count / 2;
 				Logger.ShowProgress(
 					nameof(LoaderManager),
 					$"Initializing {mod.Metadata.Id}@{mod.Metadata.Version}...",
-					(float)(i + 1) / mods.Count / 2,
+					progress,
 					background: true
 				);
+				Taskbar.SetProgress(progress, TaskbarProgressState.Normal);
 
 				await mod.Initialize();
 				await UniTask.SwitchToMainThread();
 			}
 
 			Logger.ShowProgress(nameof(LoaderManager), "Post-Initializing Mods...", 0.5f, background: true);
+			Taskbar.SetProgress(0.5f, TaskbarProgressState.Normal);
 			for (var i = 0; i < mods.Count; i++) {
 				var mod = mods[i];
+				var progress = 0.5f + ((float)(i + 1) / mods.Count / 2);
 				Logger.ShowProgress(
 					nameof(LoaderManager),
 					$"Post-Initializing {mod.Metadata.Id}@{mod.Metadata.Version}...",
-					0.5f + ((float)(i + 1) / mods.Count / 2),
+					progress,
 					background: true
                 );
+				Taskbar.SetProgress(progress, TaskbarProgressState.Normal);
 
 				await mod.PostInitialize();
 				await UniTask.SwitchToMainThread();
 			}
 
 			Logger.ClearProgress();
+			Taskbar.ClearProgress();
 		}
 
 		/// <summary>

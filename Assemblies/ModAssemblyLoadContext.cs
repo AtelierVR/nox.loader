@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Loader;
 using System.Text.RegularExpressions;
 using Logger = Nox.CCK.Utils.Logger;
 
@@ -20,6 +21,44 @@ namespace Nox.ModLoader.Assemblies {
 		private readonly List<Assembly> _assemblies = new();
 		private readonly List<Type>     _types      = new();
 		private          bool           _disposed;
+		private readonly AssemblyLoadContext _context;
+
+		private sealed class ModLoadContext : AssemblyLoadContext {
+			private readonly ModAssemblyLoadContext _owner;
+
+			public ModLoadContext(ModAssemblyLoadContext owner) : base($"Nox.Mod.{owner._modId}")
+				=> _owner = owner;
+
+			protected override Assembly Load(AssemblyName assemblyName)
+				=> _owner.ResolveDependency(assemblyName);
+		}
+
+		internal Assembly ResolveDependency(AssemblyName assemblyName) {
+			if (assemblyName?.Name == null)
+				return null;
+
+			if (IsBlacklisted(assemblyName.Name)) {
+				Logger.LogWarning($"[ModContext:{_modId}] Blocked blacklisted assembly reference: '{assemblyName.Name}'");
+				return null;
+			}
+
+			var shared = AssemblyLoadContext.Default.Assemblies.FirstOrDefault(assembly => string.Equals(
+				assembly.GetName().Name,
+				assemblyName.Name,
+				StringComparison.Ordinal
+			));
+
+			if (shared != null)
+				return shared;
+
+			var dependencyPath = Path.Combine(_basePath, $"{assemblyName.Name}.dll");
+
+			if (!File.Exists(dependencyPath))
+				return null;
+
+			Logger.LogDebug($"[ModContext:{_modId}] Resolving dependency '{assemblyName.Name}' from mod folder");
+			return LoadAssemblyFromPath(dependencyPath);
+		}
 
 		/// <summary>
 		/// Blacklist of regex patterns for assembly names that mods are not allowed to load.
@@ -28,31 +67,31 @@ namespace Nox.ModLoader.Assemblies {
 		private static readonly List<Regex> BlacklistPatterns = new() {
 			// System security and cryptography
 			new Regex(@"^System\.Security(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-			
+
 			// Reflection emit (dynamic code generation)
 			new Regex(@"^System\.Reflection\.Emit(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-			
+
 			// Process and system access
 			new Regex(@"^System\.Diagnostics\.(Process|Debug|Debugger)$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
 			new Regex(@"^System\.(Management|ServiceProcess)(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-			
+
 			// Windows registry and Win32 APIs
 			new Regex(@"^Microsoft\.Win32(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-			
+
 			// Low-level networking
 			new Regex(@"^System\.Net\.(Sockets|NetworkInformation|Ping)$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-			
+
 			// Code compilation and scripting
 			new Regex(@"^(Microsoft\.CSharp|Mono\.CSharp)(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
 			new Regex(@"^System\.CodeDom(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-			
+
 			// Native interop
 			new Regex(@"^System\.Runtime\.InteropServices(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-			
+
 			// Unity internals
 			new Regex(@"^UnityEditor(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
 			new Regex(@"^Unity\.IL2CPP(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
-			
+
 			// Nox internals - prevent mods from loading core systems
 			new Regex(@"^(api\.nox\.mod_loader|Nox\.ModLoader)(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled),
 		};
@@ -69,7 +108,7 @@ namespace Nox.ModLoader.Assemblies {
 		/// <param name="options">Regex options (default: IgnoreCase | Compiled)</param>
 		public static void AddToBlacklist(string pattern, RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.Compiled) {
 			if (string.IsNullOrEmpty(pattern)) return;
-			
+
 			lock (BlacklistLock) {
 				try {
 					BlacklistPatterns.Add(new Regex(pattern, options));
@@ -105,7 +144,7 @@ namespace Nox.ModLoader.Assemblies {
 		/// <returns>True if a pattern was removed</returns>
 		public static bool RemoveFromBlacklist(string pattern) {
 			if (string.IsNullOrEmpty(pattern)) return false;
-			
+
 			lock (BlacklistLock) {
 				var index = BlacklistPatterns.FindIndex(r => r.ToString() == pattern);
 				if (index >= 0) {
@@ -194,34 +233,9 @@ namespace Nox.ModLoader.Assemblies {
 			_modId     = modId;
 			_basePath  = basePath;
 
-			// Subscribe to assembly resolution for this mod's dependencies
-			AppDomain.CurrentDomain.AssemblyResolve += OnAssemblyResolve;
+			_context = new ModLoadContext(this);
 
 			Logger.LogDebug($"[ModContext] Created context for mod '{modId}'");
-		}
-
-		/// <summary>
-		/// Handles assembly resolution for mod dependencies.
-		/// </summary>
-		private Assembly OnAssemblyResolve(object sender, ResolveEventArgs args) {
-			if (_disposed) return null;
-
-			var assemblyName = new AssemblyName(args.Name);
-			
-			// Check blacklist before resolving
-			if (IsBlacklisted(assemblyName.Name)) {
-				Logger.LogWarning($"[ModContext:{_modId}] Blocked blacklisted assembly reference: '{assemblyName.Name}'");
-				return null;
-			}
-
-			var assemblyPath = Path.Combine(_basePath, $"{assemblyName.Name}.dll");
-
-			if (File.Exists(assemblyPath)) {
-				Logger.LogDebug($"[ModContext:{_modId}] Resolving dependency '{assemblyName.Name}' from mod folder");
-				return LoadAssemblyFromPath(assemblyPath);
-			}
-
-			return null;
 		}
 
 		/// <summary>
@@ -240,6 +254,15 @@ namespace Nox.ModLoader.Assemblies {
 				return null;
 			}
 
+			var alreadyLoaded = _assemblies.FirstOrDefault(assembly => string.Equals(
+				assembly.GetName().Name,
+				fileName,
+				StringComparison.Ordinal
+			));
+
+			if (alreadyLoaded != null)
+				return alreadyLoaded;
+
 			try {
 				// Load assembly bytes to avoid file locking
 				var    assemblyBytes = File.ReadAllBytes(assemblyPath);
@@ -250,10 +273,13 @@ namespace Nox.ModLoader.Assemblies {
 				if (File.Exists(pdbPath))
 					pdbBytes = File.ReadAllBytes(pdbPath);
 
-				// Load from bytes
-				var assembly = pdbBytes != null
-					? Assembly.Load(assemblyBytes, pdbBytes)
-					: Assembly.Load(assemblyBytes);
+				Assembly assembly;
+
+				using (var assemblyStream = new MemoryStream(assemblyBytes))
+					if (pdbBytes != null) {
+						using var symbolStream = new MemoryStream(pdbBytes);
+						assembly = _context.LoadFromStream(assemblyStream, symbolStream);
+					} else assembly = _context.LoadFromStream(assemblyStream);
 
 				// Check for blacklisted references
 				var blacklistedRefs = ValidateAssemblyReferences(assembly);
@@ -291,7 +317,7 @@ namespace Nox.ModLoader.Assemblies {
 		/// <returns>List of blacklisted assembly names that are referenced</returns>
 		private static List<string> ValidateAssemblyReferences(Assembly assembly) {
 			var blacklistedRefs = new List<string>();
-			
+
 			try {
 				foreach (var refAssembly in assembly.GetReferencedAssemblies()) {
 					if (IsBlacklisted(refAssembly.Name)) {
@@ -338,17 +364,9 @@ namespace Nox.ModLoader.Assemblies {
 
 			Logger.LogDebug($"[ModContext:{_modId}] Unloading context with {_assemblies.Count} assemblies");
 
-			// Unsubscribe from assembly resolution
-			AppDomain.CurrentDomain.AssemblyResolve -= OnAssemblyResolve;
-
 			_types.Clear();
 			_assemblies.Clear();
 			_disposed = true;
-
-			// Force garbage collection to help clean up
-			GC.Collect();
-			GC.WaitForPendingFinalizers();
-			GC.Collect();
 
 			Logger.LogDebug($"[ModContext:{_modId}] Context unloaded (references cleared)");
 		}

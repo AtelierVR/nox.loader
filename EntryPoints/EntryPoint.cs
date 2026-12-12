@@ -401,105 +401,123 @@ namespace Nox.ModLoader.EntryPoints {
 			if (!IsEnabled() || _state != InitializerState.PostInitialized || !HasUpdate)
 				return;
 
-			var profiler = Mod._profiler;
-			profiler.Set("update", Name, Profiler.At.Start, DateTime.UtcNow);
+			var recording = Profiler.IsRecording;
+			var profiler  = Mod._profiler;
+			if (recording)
+				profiler.Set("update", Name, Profiler.At.Start);
 
 			for (var i = 0; i < _instances.Length; i++) {
 				var instance = _instances[i].Reference;
-				profiler.Set("update", Name, i, Profiler.At.Start);
+				var kind     = _instances[i].Kind;
+				if (recording)
+					profiler.Set("update", Name, i, Profiler.At.Start);
 
 				try {
 					instance.OnUpdate();
 
-					if (instance is IMainModInitializer m)
-						m.OnUpdateMain();
+					if ((kind & Instance.Kinds.Main) != 0)
+						((IMainModInitializer)instance).OnUpdateMain();
 
-					if (instance is IEditorModInitializer e)
-						e.OnUpdateEditor();
+					if ((kind & Instance.Kinds.Editor) != 0)
+						((IEditorModInitializer)instance).OnUpdateEditor();
 
-					if (instance is IServerModInitializer s)
-						s.OnUpdateServer();
+					if ((kind & Instance.Kinds.Server) != 0)
+						((IServerModInitializer)instance).OnUpdateServer();
 
-					if (instance is IClientModInitializer c)
-						c.OnUpdateClient();
+					if ((kind & Instance.Kinds.Client) != 0)
+						((IClientModInitializer)instance).OnUpdateClient();
 				} catch (Exception e) {
 					Mod.CoreAPI.LoggerAPI.LogException(new Exception($"Failed to update mod {Mod.Metadata.Id}@{Mod.Metadata.Version}", e));
 				}
 
-				profiler.Set("update", Name, i, Profiler.At.End);
+				if (recording)
+					profiler.Set("update", Name, i, Profiler.At.End);
 			}
 
-			profiler.Set("update", Name, Profiler.At.End, DateTime.UtcNow);
+			if (recording)
+				profiler.Set("update", Name, Profiler.At.End);
 		}
 
 		public void OnFixedUpdate() {
 			if (!IsEnabled() || _state != InitializerState.PostInitialized || !HasFixedUpdate)
 				return;
 
-			var profiler = Mod._profiler;
-			profiler.Set("fixed_update", Name, Profiler.At.Start, DateTime.UtcNow);
+			var recording = Profiler.IsRecording;
+			var profiler  = Mod._profiler;
+			if (recording)
+				profiler.Set("fixed_update", Name, Profiler.At.Start);
 
 			for (var i = 0; i < _instances.Length; i++) {
 				var instance = _instances[i].Reference;
-				profiler.Set("fixed_update", Name, i, Profiler.At.Start);
+				var kind     = _instances[i].Kind;
+				if (recording)
+					profiler.Set("fixed_update", Name, i, Profiler.At.Start);
 
 				try {
 					instance.OnFixedUpdate();
 
-					if (instance is IMainModInitializer m)
-						m.OnFixedUpdateMain();
+					if ((kind & Instance.Kinds.Main) != 0)
+						((IMainModInitializer)instance).OnFixedUpdateMain();
 
-					if (instance is IEditorModInitializer e)
-						e.OnFixedUpdateEditor();
+					if ((kind & Instance.Kinds.Editor) != 0)
+						((IEditorModInitializer)instance).OnFixedUpdateEditor();
 
-					if (instance is IServerModInitializer s)
-						s.OnFixedUpdateServer();
+					if ((kind & Instance.Kinds.Server) != 0)
+						((IServerModInitializer)instance).OnFixedUpdateServer();
 
-					if (instance is IClientModInitializer c)
-						c.OnFixedUpdateClient();
+					if ((kind & Instance.Kinds.Client) != 0)
+						((IClientModInitializer)instance).OnFixedUpdateClient();
 				} catch (Exception e) {
 					Mod.CoreAPI.LoggerAPI.LogException(new Exception($"Failed to fixed-update mod {Mod.Metadata.Id}@{Mod.Metadata.Version}", e));
 				}
 
-				profiler.Set("fixed_update", Name, i, Profiler.At.End);
+				if (recording)
+					profiler.Set("fixed_update", Name, i, Profiler.At.End);
 			}
 
-			profiler.Set("fixed_update", Name, Profiler.At.End, DateTime.UtcNow);
+			if (recording)
+				profiler.Set("fixed_update", Name, Profiler.At.End);
 		}
 
 		public void OnLateUpdate() {
 			if (!IsEnabled() || _state != InitializerState.PostInitialized || !HasLateUpdate)
 				return;
 
-			var profiler = Mod._profiler;
-			profiler.Set("late_update", Name, Profiler.At.Start, DateTime.UtcNow);
+			var recording = Profiler.IsRecording;
+			var profiler  = Mod._profiler;
+			if (recording)
+				profiler.Set("late_update", Name, Profiler.At.Start);
 
 			for (var i = 0; i < _instances.Length; i++) {
 				var instance = _instances[i].Reference;
-				profiler.Set("late_update", Name, i, Profiler.At.Start);
+				var kind     = _instances[i].Kind;
+				if (recording)
+					profiler.Set("late_update", Name, i, Profiler.At.Start);
 
 				try {
 					instance.OnLateUpdate();
 
-					if (instance is IMainModInitializer m)
-						m.OnLateUpdateMain();
+					if ((kind & Instance.Kinds.Main) != 0)
+						((IMainModInitializer)instance).OnLateUpdateMain();
 
-					if (instance is IEditorModInitializer e)
-						e.OnLateUpdateEditor();
+					if ((kind & Instance.Kinds.Editor) != 0)
+						((IEditorModInitializer)instance).OnLateUpdateEditor();
 
-					if (instance is IServerModInitializer s)
-						s.OnLateUpdateServer();
+					if ((kind & Instance.Kinds.Server) != 0)
+						((IServerModInitializer)instance).OnLateUpdateServer();
 
-					if (instance is IClientModInitializer c)
-						c.OnLateUpdateClient();
+					if ((kind & Instance.Kinds.Client) != 0)
+						((IClientModInitializer)instance).OnLateUpdateClient();
 				} catch (Exception e) {
 					Mod.CoreAPI.LoggerAPI.LogException(new Exception($"Failed to late-update mod {Mod.Metadata.Id}@{Mod.Metadata.Version}", e));
 				}
 
-				profiler.Set("late_update", Name, i, Profiler.At.End);
+				if (recording)
+					profiler.Set("late_update", Name, i, Profiler.At.End);
 			}
 
-			profiler.Set("late_update", Name, Profiler.At.End, DateTime.UtcNow);
+			if (recording)
+				profiler.Set("late_update", Name, Profiler.At.End);
 		}
 
 		#if UNITY_EDITOR

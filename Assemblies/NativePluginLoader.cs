@@ -222,8 +222,6 @@ namespace Nox.ModLoader.Assemblies {
 
 				// Force garbage collection to release any references
 				GC.Collect();
-				GC.WaitForPendingFinalizers();
-				GC.Collect();
 
 				var result = UnloadNativeLibrary(_libraryHandle);
 
