@@ -6,6 +6,7 @@ using Nox.CCK.Mods.Metadata;
 using Nox.CCK.Utils;
 using Nox.ModLoader.Discovers;
 using Nox.ModLoader.Mods;
+using UnityEngine.Events;
 using Nox.ModLoader.Permissions;
 using Nox.ModLoader.Typing;
 using Logger = Nox.CCK.Utils.Logger;
@@ -18,12 +19,12 @@ namespace Nox.ModLoader {
 		/// <summary>
 		/// Event fired when a mod is loaded.
 		/// </summary>
-		public static event Action<Mod> OnModLoaded;
+		public static readonly UnityEvent<Mod> OnModLoaded = new();
 
 		/// <summary>
 		/// Event fired when a mod is unloaded.
 		/// </summary>
-		public static event Action<Mod> OnModUnloaded;
+		public static readonly UnityEvent<Mod> OnModUnloaded = new();
 
 		/// <summary>
 		/// Initialize the mod manager and permission system.
@@ -45,14 +46,22 @@ namespace Nox.ModLoader {
 			if (string.IsNullOrEmpty(id))
 				return null;
 
+			if (_byId.TryGetValue(id, out var indexed))
+				return indexed;
+
 			for (var i = 0; i < Mods.Count; i++) {
 				var metadata = Mods[i].Metadata;
-				if (metadata != null && metadata.Match(id))
+				if (metadata != null && metadata.Match(id)) {
+					_byId[id] = Mods[i];
 					return Mods[i];
+				}
 			}
 
 			return null;
 		}
+
+		/// <summary>Mods already resolved by <see cref="GetMod"/>, cleared whenever the list changes.</summary>
+		private static readonly Dictionary<string, Mod> _byId = new(StringComparer.Ordinal);
 
 		/// <summary>
 		/// Checks if a mod is currently loaded.
@@ -72,7 +81,7 @@ namespace Nox.ModLoader {
 			var mods = new List<Mod>();
 
 			foreach (var package in discover.FindAllPackages()) {
-				if (!IsCompatible(package))
+				if (!IsCompatible(package) || IsDisabled(package))
 					continue;
 
 				mods.Add(package.InternalDDiscover.CreateMod(package));
@@ -80,6 +89,30 @@ namespace Nox.ModLoader {
 			}
 
 			return await PrepareMods(mods.ToArray());
+		}
+
+		/// <summary>Config key listing the mod ids the loader must not load.</summary>
+		private const string DISABLED_MODS_KEY = "disabled_mods";
+
+		/// <summary>
+		/// Whether the mod is listed in <c>disabled_mods</c> of the loader config. Lets the loader settings
+		/// turn a mod off without touching its manifest or moving its folder.
+		/// </summary>
+		private static bool IsDisabled(ModMetadata metadata) {
+			var disabled = Config.Load().Get<string[]>(DISABLED_MODS_KEY);
+
+			if (disabled == null)
+				return false;
+
+			for (var i = 0; i < disabled.Length; i++) {
+				if (!string.Equals(disabled[i], metadata.Id, StringComparison.OrdinalIgnoreCase))
+					continue;
+
+				Logger.Log($"Skipping {metadata.Id}@{metadata.Version}: disabled in the loader settings.", tag: nameof(ModManager));
+				return true;
+			}
+
+			return false;
 		}
 
 		/// <summary>
@@ -101,7 +134,7 @@ namespace Nox.ModLoader {
 				(from id in ids
 				 select discover.FindPackage(id)
 					into package
-				 where package != null && IsCompatible(package)
+				 where package != null && IsCompatible(package) && !IsDisabled(package)
 				 select package.InternalDDiscover.CreateMod(package))
 				.ToArray()
 			);
@@ -550,10 +583,11 @@ namespace Nox.ModLoader {
 				};
 
 			Mods.AddRange(loadedMods);
+			_byId.Clear();
 
 			// Fire events for loaded mods
 			foreach (var mod in loadedMods)
-				OnModLoaded?.Invoke(mod);
+				OnModLoaded.Invoke(mod);
 
 			results.AddRange(
 				loadedMods.Select(
@@ -637,7 +671,8 @@ namespace Nox.ModLoader {
 				}
 
 				Mods.Remove(mod);
-				OnModUnloaded?.Invoke(mod);
+				_byId.Clear();
+				OnModUnloaded.Invoke(mod);
 
 				results.Add(new ResultUnload {
 					Type = ResultUnload.ResultType.Success,

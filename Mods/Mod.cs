@@ -174,23 +174,44 @@ namespace Nox.ModLoader.Mods {
 
 		public void Update() {
 			if (!HasUpdate) return;
-			_profiler.Set("update", ModProfiler.At.Start);
-			foreach (var entry in _entryPoints) entry.OnUpdate();
-			_profiler.Set("update", ModProfiler.At.End);
+
+			var recording = ModProfiler.IsRecording;
+			if (recording)
+				_profiler.Set("update", ModProfiler.At.Start);
+
+			for (var i = 0; i < _entryPoints.Length; i++)
+				_entryPoints[i].OnUpdate();
+
+			if (recording)
+				_profiler.Set("update", ModProfiler.At.End);
 		}
 
 		public void FixedUpdate() {
 			if (!HasFixedUpdate) return;
-			_profiler.Set("fixed_update", ModProfiler.At.Start);
-			foreach (var entry in _entryPoints) entry.OnFixedUpdate();
-			_profiler.Set("fixed_update", ModProfiler.At.End);
+
+			var recording = ModProfiler.IsRecording;
+			if (recording)
+				_profiler.Set("fixed_update", ModProfiler.At.Start);
+
+			for (var i = 0; i < _entryPoints.Length; i++)
+				_entryPoints[i].OnFixedUpdate();
+
+			if (recording)
+				_profiler.Set("fixed_update", ModProfiler.At.End);
 		}
 
 		public void LateUpdate() {
 			if (!HasLateUpdate) return;
-			_profiler.Set("late_update", ModProfiler.At.Start);
-			foreach (var entry in _entryPoints) entry.OnLateUpdate();
-			_profiler.Set("late_update", ModProfiler.At.End);
+
+			var recording = ModProfiler.IsRecording;
+			if (recording)
+				_profiler.Set("late_update", ModProfiler.At.Start);
+
+			for (var i = 0; i < _entryPoints.Length; i++)
+				_entryPoints[i].OnLateUpdate();
+
+			if (recording)
+				_profiler.Set("late_update", ModProfiler.At.End);
 		}
 
 #if UNITY_EDITOR
